@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { submit, results } from '../lib/api.js';
-import { hashKey } from '../lib/db.js';
+import { hashKey, setKey } from '../lib/db.js';
 
 // A fake `sql` tagged template that recognizes the queries lib/db.js makes
 // and keeps players and results in memory.
@@ -12,6 +12,11 @@ function fakeSql() {
     const q = strings.join('?');
     if (q.includes('FROM players WHERE key_hash')) {
       return Promise.resolve(players.filter(p => p.key_hash === values[0]));
+    }
+    if (q.includes('UPDATE players SET key_hash')) {
+      const player = players.find(p => p.name === values[1]);
+      if (player) player.key_hash = values[0];
+      return Promise.resolve(player ? [{ id: player.id, name: player.name }] : []);
     }
     if (q.includes('INSERT INTO results')) {
       const [player_id, game, edition, date, seconds] = values;
@@ -79,4 +84,14 @@ test('results with no data and with a bad date', async () => {
   const { sql } = fakeSql();
   assert.deepEqual(await (await results(sql, get(''))).json(), { date: null, results: [] });
   assert.equal((await results(sql, get('?date=yesterday'))).status, 400);
+});
+
+test('a new key replaces the old one and keeps results', async () => {
+  const { sql, rows } = fakeSql();
+  await submit(sql, post({ key: 'good-key', results: [{ game: 'zip', edition: 589, seconds: 8 }] }));
+  assert.deepEqual(await setKey(sql, 'ann', 'new-key'), { id: 1, name: 'ann' });
+  assert.equal((await submit(sql, post({ key: 'good-key', results: [] }))).status, 401);
+  assert.equal((await submit(sql, post({ key: 'new-key', results: [{ game: 'wend', edition: 141, seconds: 9 }] }))).status, 200);
+  assert.equal(rows.length, 2);
+  assert.equal(await setKey(sql, 'nobody', 'k'), null);
 });

@@ -9,15 +9,18 @@
 //     "entityUrn":"urn:li:fsd_game:(<member>,<gameTypeId>,<edition>)",
 //     "gameStoredRecord":{"timeElapsed":<seconds>, ...}
 // Unplayed (seen 2026-10-28): new stack has time $n0 and "mostRecentGameState":"$undefined";
-// old stack has "timeElapsed":null. Both show as null below.
+// old stack has "timeElapsed":null. Both show seconds as null below.
 // Unknown yet: what either stack shows for a game that's in progress.
+// Each row also shows which stack matched (or "none") and the page title, to help add new games.
 
-const GAMES = ['queens', 'tango', 'zip', 'crossclimb', 'mini-sudoku', 'patches', 'wend'];
+const GAMES = ['queens', 'wend', 'patches', 'zip', 'mini-sudoku', 'tango', 'crossclimb', 'sumbreak'];
 
 async function probe() {
   const results = {};
   for (const slug of GAMES) {
-    const html = (await fetch('/games/' + slug + '/', { credentials: 'include' }).then(r => r.text()))
+    const raw = await fetch('/games/' + slug + '/', { credentials: 'include' }).then(r => r.text());
+    const title = (raw.match(/<title>([^<]*)<\/title>/) || [])[1];
+    const html = raw
       .replace(/&quot;/g, '"')
       .replace(/\\+"/g, '"');
     const newMs = html.match(/"gameBoardTimeElapsed"\}\}\},"value":\{"\$case":"signedLongValue","signedLongValue":"\$n(\d+)"/);
@@ -25,11 +28,12 @@ async function probe() {
     const old = html.match(/"entityUrn":"urn:li:fsd_game:\([^,]+,\d+,(\d+)\)","gameStoredRecord":\{"timeElapsed":(\d+)/);
     if (newMs && newEdition) {
       const unplayed = /"mostRecentGameState":"\$undefined"/.test(html) || Number(newMs[1]) === 0;
-      results[slug] = unplayed ? null : { edition: Number(newEdition[1]), seconds: Number(newMs[1]) / 1000 };
+      results[slug] = { stack: 'new', title, edition: Number(newEdition[1]), seconds: unplayed ? null : Number(newMs[1]) / 1000 };
     } else if (old) {
-      results[slug] = { edition: Number(old[1]), seconds: Number(old[2]) };
+      results[slug] = { stack: 'old', title, edition: Number(old[1]), seconds: Number(old[2]) };
     } else {
-      results[slug] = null;
+      const unplayedOld = html.match(/"entityUrn":"urn:li:fsd_game:\([^,]+,\d+,(\d+)\)","gameStoredRecord":\{"timeElapsed":null/);
+      results[slug] = { stack: unplayedOld ? 'old' : 'none', title, edition: unplayedOld ? Number(unplayedOld[1]) : null, seconds: null };
     }
   }
   return results;
